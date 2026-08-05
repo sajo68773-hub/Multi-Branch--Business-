@@ -1,0 +1,267 @@
+// Corporate Multi-Branch Business Portal — Database Schema
+// Run: npx prisma migrate dev --name init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  active
+  suspended
+}
+
+enum BranchStatus {
+  active
+  inactive
+}
+
+enum TransferStatus {
+  pending
+  approved
+  rejected
+  completed
+}
+
+enum OrderStatus {
+  draft
+  confirmed
+  cancelled
+  completed
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGIN_FAILED
+  APPROVE
+  REJECT
+}
+
+model Company {
+  id              String   @id @default(uuid())
+  name            String
+  registrationNo  String?  @unique
+  status          BranchStatus @default(active)
+  branches        Branch[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model Branch {
+  id         String   @id @default(uuid())
+  company    Company  @relation(fields: [companyId], references: [id])
+  companyId  String
+  name       String
+  code       String   @unique
+  address    String?
+  status     BranchStatus @default(active)
+  users      User[]
+  employees  Employee[]
+  inventory  Inventory[]
+  orders     Order[]
+  transfersOut StockTransfer[] @relation("fromBranch")
+  transfersIn  StockTransfer[] @relation("toBranch")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique // HQ_ADMIN, BRANCH_MANAGER, CASHIER, HR_OFFICER
+  description String?
+  permissions RolePermission[]
+  users       UserRole[]
+}
+
+model Permission {
+  id    String @id @default(uuid())
+  code  String @unique // e.g. INVENTORY_WRITE
+  roles RolePermission[]
+}
+
+model RolePermission {
+  role         Role       @relation(fields: [roleId], references: [id])
+  roleId       String
+  permission   Permission @relation(fields: [permissionId], references: [id])
+  permissionId String
+  @@id([roleId, permissionId])
+}
+
+model User {
+  id            String   @id @default(uuid())
+  branch        Branch?  @relation(fields: [branchId], references: [id])
+  branchId      String?
+  fullName      String
+  email         String   @unique
+  passwordHash  String
+  status        UserStatus @default(active)
+  mfaEnabled    Boolean  @default(false)
+  failedLoginCount Int   @default(0)
+  lockedUntil   DateTime?
+  lastLoginAt   DateTime?
+  roles         UserRole[]
+  employee      Employee?
+  auditLogs     AuditLog[]
+  notifications Notification[]
+  refreshTokens RefreshToken[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model UserRole {
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
+  role   Role   @relation(fields: [roleId], references: [id])
+  roleId String
+  @@id([userId, roleId])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String
+  tokenHash String
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model Employee {
+  id           String   @id @default(uuid())
+  user         User?    @relation(fields: [userId], references: [id])
+  userId       String?  @unique
+  branch       Branch   @relation(fields: [branchId], references: [id])
+  branchId     String
+  fullName     String
+  department   String?
+  designation  String?
+  joiningDate  DateTime?
+  status       UserStatus @default(active)
+  attendance   Attendance[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Attendance {
+  id         String   @id @default(uuid())
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  employeeId String
+  checkIn    DateTime @default(now())
+  checkOut   DateTime?
+  date       DateTime @default(now())
+}
+
+model Category {
+  id       String    @id @default(uuid())
+  name     String    @unique
+  products Product[]
+}
+
+model Product {
+  id         String   @id @default(uuid())
+  category   Category? @relation(fields: [categoryId], references: [id])
+  categoryId String?
+  sku        String   @unique
+  name       String
+  price      Decimal  @db.Decimal(12, 2)
+  inventory  Inventory[]
+  orderItems OrderItem[]
+  createdAt  DateTime @default(now())
+}
+
+model Inventory {
+  id         String   @id @default(uuid())
+  branch     Branch   @relation(fields: [branchId], references: [id])
+  branchId   String
+  product    Product  @relation(fields: [productId], references: [id])
+  productId  String
+  quantity   Int      @default(0)
+  lowStockThreshold Int @default(10)
+  updatedAt  DateTime @updatedAt
+  @@unique([branchId, productId])
+}
+
+model StockTransfer {
+  id           String   @id @default(uuid())
+  fromBranch   Branch   @relation("fromBranch", fields: [fromBranchId], references: [id])
+  fromBranchId String
+  toBranch     Branch   @relation("toBranch", fields: [toBranchId], references: [id])
+  toBranchId   String
+  productId    String
+  quantity     Int
+  status       TransferStatus @default(pending)
+  requestedBy  String?
+  approvedBy   String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Order {
+  id         String   @id @default(uuid())
+  branch     Branch   @relation(fields: [branchId], references: [id])
+  branchId   String
+  createdBy  String?
+  status     OrderStatus @default(draft)
+  items      OrderItem[]
+  invoice    Invoice?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model OrderItem {
+  id        String  @id @default(uuid())
+  order     Order   @relation(fields: [orderId], references: [id])
+  orderId   String
+  product   Product @relation(fields: [productId], references: [id])
+  productId String
+  quantity  Int
+  unitPrice Decimal @db.Decimal(12, 2)
+}
+
+model Invoice {
+  id          String   @id @default(uuid())
+  order       Order    @relation(fields: [orderId], references: [id])
+  orderId     String   @unique
+  totalAmount Decimal  @db.Decimal(12, 2)
+  taxAmount   Decimal  @db.Decimal(12, 2) @default(0)
+  payments    Payment[]
+  createdAt   DateTime @default(now())
+}
+
+model Payment {
+  id        String   @id @default(uuid())
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id])
+  invoiceId String
+  amount    Decimal  @db.Decimal(12, 2)
+  method    String   @default("cash")
+  paidAt    DateTime @default(now())
+}
+
+model AuditLog {
+  id        String      @id @default(uuid())
+  user      User?       @relation(fields: [userId], references: [id])
+  userId    String?
+  entity    String
+  entityId  String?
+  action    AuditAction
+  metadata  Json?
+  ipAddress String?
+  createdAt DateTime    @default(now())
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String
+  title     String
+  message   String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
